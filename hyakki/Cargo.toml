@@ -5,7 +5,7 @@ edition = "2021"
 rust-version = "1.80"
 description = "Read-only procession state projection for the Meisei coordination layer"
 license = "Apache-2.0 WITH Commons-Clause"
-repository = "https://github.com/tupical/hyakki"
+repository = "https://github.com/tupical/meisei"
 
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }
