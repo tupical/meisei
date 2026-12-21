@@ -75,3 +75,36 @@ jobs:
           name: rust-test-evidence-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/meisei-test-evidence/
           if-no-files-found: warn
+
+  layers:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        layer: [torii, satori, enma, yatagarasu, fujin, hyakki, layer-kit]
+    defaults:
+      run:
+        working-directory: ${{ matrix.layer }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ matrix.layer }}
+      - if: matrix.layer == 'hyakki'
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo build --locked --workspace --all-targets
+      - run: cargo test --locked --workspace --no-fail-fast
+      - if: matrix.layer == 'layer-kit'
+        run: |
+          for features in auth server storage server,storage; do
+            cargo test --locked --workspace --features "$features" --no-fail-fast
+          done
+      - if: matrix.layer == 'enma'
+        run: python3 -I scripts/scenarios/needs_input_gate.py target/debug/enma-server
