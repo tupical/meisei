@@ -79,6 +79,8 @@ def validate(directory, current):
         raise ValueError("submodule composition mismatch")
     if record["sha256"] != hashlib.sha256(raw).hexdigest():
         raise ValueError("raw output digest mismatch")
+    if "parse_error" in record:
+        raise ValueError(record["parse_error"])
     if record["counts"] != counts(raw):
         raise ValueError("counts do not match raw output")
     if record["counts"]["failed"] or not record["counts"]["executed"]:
@@ -91,7 +93,8 @@ def main():
     directory.mkdir(parents=True, exist_ok=True)
     before = identity()
     with (directory / "test-output.log").open("wb") as output:
-        result = subprocess.run(COMMAND, stdout=output, stderr=subprocess.STDOUT, check=False)
+        result = subprocess.run(COMMAND, stdout=output, stderr=subprocess.STDOUT, check=False,
+                                env={**os.environ, "CARGO_TERM_COLOR": "never"})
     raw = (directory / "test-output.log").read_bytes()
     sys.stdout.buffer.write(raw)
     record = {"command": COMMAND, "exit_code": result.returncode, "identity": before,

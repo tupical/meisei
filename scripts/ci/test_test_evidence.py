@@ -26,6 +26,13 @@ class EvidenceTests(unittest.TestCase):
     def test_valid(self):
         self.assertEqual(evidence.validate(self.path, IDENTITY)["counts"]["executed"], 1)
 
+    def test_parse_failure_reports_why_counts_are_missing(self):
+        del self.record["counts"]
+        self.record["parse_error"] = "missing test section"
+        self.save()
+        with self.assertRaisesRegex(ValueError, "missing test section"):
+            evidence.validate(self.path, IDENTITY)
+
     def test_inconsistent_and_truncated(self):
         for raw in (GOOD.replace(b'running 1 test', b'running 2 tests'), GOOD.replace(b'running 1 test\ntest example ... ok\n', b''), GOOD.replace(b'test example ... ok', b'test example ... FAILED'), GOOD.replace(b'finished in 0.00s', b'finished in broken'), GOOD[:100], GOOD + b'     Running unittests second (target/x)\n'):
             with self.subTest(raw=raw), self.assertRaises(ValueError):
