@@ -20,6 +20,7 @@ on:
       - "enma/**"
       - "yatagarasu/**"
       - "fujin/**"
+      - "critique/**"
       - "layer-kit/**"
       - "hyakki/**"
       - daruma
@@ -36,6 +37,7 @@ on:
       - "enma/**"
       - "yatagarasu/**"
       - "fujin/**"
+      - "critique/**"
       - "layer-kit/**"
       - "hyakki/**"
       - daruma
@@ -83,7 +85,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        layer: [torii, satori, enma, yatagarasu, fujin, hyakki, layer-kit]
+        layer: [torii, satori, enma, yatagarasu, fujin, critique, hyakki, layer-kit]
     defaults:
       run:
         working-directory: ${{ matrix.layer }}

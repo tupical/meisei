@@ -1,5 +1,5 @@
 //! Shared axum/tokio server scaffold for MeiSei layer servers: env-driven
-//! config, `/healthz`, and the platform-token-gated `/v1/mcp` entrypoint.
+//! config, `/healthz`, `/v1/contract`, and the platform-token-gated `/v1/mcp` entrypoint.
 //! Each layer supplies a [`McpHandler`] that dispatches its own domain
 //! methods; this module owns everything generic around it (routing, auth
 //! wiring, the response envelope).
@@ -82,7 +82,7 @@ struct ServeState<H> {
 
 /// Run a layer server to completion: binds `127.0.0.1:<port>` (C3
 /// hardening — only the co-located platform reaches it) and serves
-/// `/healthz` + `/v1/mcp` until the process exits.
+/// `/healthz`, `/v1/contract` and `/v1/mcp` until the process exits.
 pub async fn serve<H: McpHandler>(config: ServeConfig, handler: H) {
     let ServeConfig {
         tool,
@@ -92,8 +92,8 @@ pub async fn serve<H: McpHandler>(config: ServeConfig, handler: H) {
     } = config;
     let prefix = tool.to_uppercase();
 
-    let version = std::env::var(format!("{prefix}_VERSION"))
-        .unwrap_or_else(|_| default_version.to_string());
+    let version =
+        std::env::var(format!("{prefix}_VERSION")).unwrap_or_else(|_| default_version.to_string());
     let platform_secret = std::env::var(format!("{prefix}_PLATFORM_SECRET"))
         .ok()
         .filter(|s| !s.is_empty())
@@ -112,11 +112,11 @@ pub async fn serve<H: McpHandler>(config: ServeConfig, handler: H) {
 
     let app = Router::new()
         .route("/healthz", get(healthz::<H>))
+        .route("/v1/contract", get(contract::<H>))
         .route("/v1/mcp", post(mcp::<H>))
         .with_state(state);
 
-    let port =
-        std::env::var(format!("{prefix}_PORT")).unwrap_or_else(|_| default_port.to_string());
+    let port = std::env::var(format!("{prefix}_PORT")).unwrap_or_else(|_| default_port.to_string());
     // localhost-bound: only the co-located platform reaches it (C3 hardening).
     let addr = format!("127.0.0.1:{port}");
     let listener = tokio::net::TcpListener::bind(&addr)
@@ -139,6 +139,21 @@ async fn healthz<H: McpHandler>(State(s): State<Arc<ServeState<H>>>) -> impl Int
         "status": "ok",
         "version": s.version,
         "git_sha": s.git_sha,
+    }))
+}
+
+pub const CONTRACT_VERSION: &str = "layer.v1";
+
+async fn contract<H: McpHandler>(State(s): State<Arc<ServeState<H>>>) -> Json<serde_json::Value> {
+    let tools = s.handler.tools();
+    let names: Vec<_> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
+    Json(json!({
+        "service": s.tool,
+        "contract_version": CONTRACT_VERSION,
+        "protocol_version": PROTOCOL_VERSION,
+        "version": s.version,
+        "git_sha": s.git_sha,
+        "tools": names,
     }))
 }
 
@@ -212,9 +227,7 @@ async fn rpc<H: McpHandler>(
     let method = req.get("method").and_then(|m| m.as_str()).unwrap_or("");
     let params = req.get("params").cloned().unwrap_or_else(|| json!({}));
     let reply = |result| json!({"jsonrpc": "2.0", "id": id, "result": result});
-    let fail = |code: i32, message: String| {
-        json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
-    };
+    let fail = |code: i32, message: String| json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}});
 
     Some(match method {
         "initialize" => reply(json!({
@@ -234,11 +247,13 @@ async fn rpc<H: McpHandler>(
                 .unwrap_or_else(|| json!({}));
             // A tool that fails is a result with isError, not a protocol error:
             // the model must see the failure to react to it.
-            let (payload, is_error) =
-                match handler.dispatch(claims, &dispatch_method(tool, name), args).await {
-                    Ok(result) => (result, false),
-                    Err((_, err)) => (err, true),
-                };
+            let (payload, is_error) = match handler
+                .dispatch(claims, &dispatch_method(tool, name), args)
+                .await
+            {
+                Ok(result) => (result, false),
+                Err((_, err)) => (err, true),
+            };
             reply(json!({
                 "content": [{"type": "text", "text": payload.to_string()}],
                 "structuredContent": payload,
@@ -272,8 +287,30 @@ mod tests {
         }
 
         fn tools(&self) -> Vec<serde_json::Value> {
-            vec![json!({"name": "test_echo", "description": "echo", "inputSchema": {"type": "object"}})]
+            vec![
+                json!({"name": "test_echo", "description": "echo", "inputSchema": {"type": "object"}}),
+            ]
         }
+    }
+
+    #[tokio::test]
+    async fn public_contract_only_exposes_metadata_and_tool_names() {
+        let state = Arc::new(ServeState {
+            tool: "test",
+            version: "1.2.3".into(),
+            git_sha: "abc",
+            platform_secret: Some(b"private-token".to_vec()),
+            handler: Fake,
+        });
+        let Json(body) = contract(State(state)).await;
+        assert_eq!(
+            body,
+            json!({
+                "service":"test", "contract_version":"layer.v1", "protocol_version":"2025-06-18",
+                "version":"1.2.3", "git_sha":"abc", "tools":["test_echo"]
+            })
+        );
+        assert!(!body.to_string().contains("private-token"));
     }
 
     fn claims() -> Claims {
@@ -305,11 +342,14 @@ mod tests {
         // Underscored tool name must reach the dotted dispatch method.
         let out = call(json!({"jsonrpc":"2.0","id":3,"method":"tools/call",
                               "params":{"name":"test_echo","arguments":{"x":1}}}))
-            .await
-            .unwrap();
+        .await
+        .unwrap();
         assert_eq!(out["result"]["isError"], false);
         assert_eq!(out["result"]["structuredContent"]["echo"]["x"], 1);
-        assert!(out["result"]["content"][0]["text"].as_str().unwrap().contains("\"x\":1"));
+        assert!(out["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("\"x\":1"));
     }
 
     #[tokio::test]
@@ -329,9 +369,12 @@ mod tests {
         // A failing tool is a result with isError, not a JSON-RPC error.
         let failed = call(json!({"jsonrpc":"2.0","id":2,"method":"tools/call",
                                  "params":{"name":"test_missing"}}))
-            .await
-            .unwrap();
+        .await
+        .unwrap();
         assert_eq!(failed["result"]["isError"], true);
-        assert_eq!(failed["result"]["structuredContent"]["error"], "unknown_method");
+        assert_eq!(
+            failed["result"]["structuredContent"]["error"],
+            "unknown_method"
+        );
     }
 }
