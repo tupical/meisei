@@ -1,6 +1,12 @@
-//! Pure, advisory evaluation of a critique.v1 plan snapshot.
+//! Pure, advisory evaluation of critique.v1 and contradiction.v1 snapshots.
+pub mod contradiction;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+
+pub use contradiction::{
+    evaluate as evaluate_contradictions, ContradictionReport, ContradictionSnapshot,
+    CONTRADICTION_CONTRACT_VERSION,
+};
 
 pub const CONTRACT_VERSION: &str = "critique.v1";
 pub const MAX_TASKS: usize = 500;
