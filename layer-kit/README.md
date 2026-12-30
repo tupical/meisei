@@ -1,5 +1,26 @@
 # Layer Kit
 
+## Platform call context (`auth` feature)
+
+`mint` and `verify` keep the original token bytes and `Claims` API. For a
+consumer explicitly configured for v1, use `mint_v1` and `verify_v1` instead.
+The same signed payload now contains `version: 1` and `context`, with the
+original `claims` nested so old readers reject it rather than drop restrictions.
+Never retry a failed v1 call with a legacy token. The existing HTTP scaffold
+still uses the legacy API; this library change does not switch any route.
+
+The platform must supply the authenticated `subject`, effective `grants`,
+checked `scope` and `request_id` from its trusted call state, not tool inputs.
+`claims.project` records origin only. Missing provenance does **not** select
+`Scope::Workspace`: that requires a separate workspace-wide check. Use
+`Scope::Project(id)` only for a confirmed project. If neither scope has been
+confirmed, do not mint. Empty grants confer nothing. Do not pass the nested
+claims alone to a legacy handler or store as an authorization decision.
+
+Verification checks the signed fields, audience and expiry offline. It cannot
+check revocation or membership. The receiving owner must bind the context to
+the request, check the needed grants and scope, and recheck object access.
+
 ## Updating to 0.2.0
 
 Before the first restart, back up every service's `{TOOL}_DB`. Migration 0002
