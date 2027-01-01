@@ -21,6 +21,25 @@ Verification checks the signed fields, audience and expiry offline. It cannot
 check revocation or membership. The receiving owner must bind the context to
 the request, check the needed grants and scope, and recheck object access.
 
+### Opt-in receiver (`server` feature)
+
+`serve::v1::router(tool, secret, handler)` returns a separate Axum router for
+single JSON-RPC `tools/call` requests at `POST /v1/mcp`. It does not bind a
+socket or change `serve`, discovery, or any running layer. Use only on a
+separate trusted local listener. Do not combine it with a legacy fallback.
+
+The receiver requires one Bearer v1 token (remaining lifetime over zero and
+at most 60 seconds) and one matching `X-Request-ID` (visible ASCII, no spaces).
+Authentication failures return 401; malformed or unsupported frames return 400.
+The signature does **not** bind the body. `Handler::authorize` receives the
+actual normalized method (`test_read` → `test.read`), arguments and verified
+context. Deny unknown methods, check effective grants and subject, and resolve
+object membership in the owner's store against the verified workspace and
+scope. Never derive authority from `project_id` arguments or provenance.
+Denial returns 403 without dispatch. `dispatch` receives the same call; enforce
+mutable permissions transactionally there. Offline verification alone cannot
+establish revocation. Do not log tokens, arguments or results.
+
 ## Updating to 0.2.0
 
 Before the first restart, back up every service's `{TOOL}_DB`. Migration 0002
