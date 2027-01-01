@@ -20,6 +20,8 @@ use serde_json::json;
 
 use crate::auth::{self, Claims};
 
+pub mod v1;
+
 /// Static identity + build metadata for one layer server.
 ///
 /// `default_version` and `git_sha` MUST be computed by the caller
@@ -254,13 +256,17 @@ async fn rpc<H: McpHandler>(
                 Ok(result) => (result, false),
                 Err((_, err)) => (err, true),
             };
-            reply(json!({
-                "content": [{"type": "text", "text": payload.to_string()}],
-                "structuredContent": payload,
-                "isError": is_error,
-            }))
+            reply(tool_result(payload, is_error))
         }
         other => fail(-32601, format!("method not found: {other}")),
+    })
+}
+
+fn tool_result(payload: serde_json::Value, is_error: bool) -> serde_json::Value {
+    json!({
+        "content": [{"type": "text", "text": payload.to_string()}],
+        "structuredContent": payload,
+        "isError": is_error,
     })
 }
 
@@ -268,6 +274,36 @@ async fn rpc<H: McpHandler>(
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn legacy_rejects_v1() {
+        let state = Arc::new(ServeState {
+            tool: "test",
+            version: "1".into(),
+            git_sha: "dev",
+            platform_secret: Some(b"fixture".to_vec()),
+            handler: Fake,
+        });
+        let ctx = auth::CallContext {
+            claims: Claims {
+                exp: now_secs() + 45,
+                ..claims()
+            },
+            subject: "alice".into(),
+            scope: auth::Scope::Project("p".into()),
+            grants: vec!["echo".into()],
+            request_id: "r1".into(),
+        };
+        let mut headers = HeaderMap::new();
+        let token = auth::mint_v1(b"fixture", &ctx).unwrap();
+        assert!(auth::verify_v1(b"fixture", "test", now_secs(), &token) == Some(ctx));
+        headers.insert("authorization", format!("Bearer {token}").parse().unwrap());
+        headers.insert("x-request-id", "r1".parse().unwrap());
+        let body = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"test_echo","arguments":{}}});
+        let response = mcp(State(state), headers, Bytes::from(body.to_string()))
+            .await
+            .into_response();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
     struct Fake;
 
     impl McpHandler for Fake {
